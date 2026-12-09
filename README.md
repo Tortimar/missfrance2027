@@ -36,11 +36,11 @@ Pas de base de données : tout est en mémoire et sauvegardé dans `data/state.j
 
 Calquées sur le format 2026 (le format 2027 n'était pas encore publié) :
 
-| Étape | Choix | Points par bon choix |
+| Étape | Choix | Points |
 |---|---|---|
-| Top 12 | 12 parmi 31 | 1 |
-| Top 5 | 5 parmi les 12 qualifiées | 3 |
-| Miss France 2027 | 1 parmi les 5 finalistes | 10 |
+| Top 12 | 12 parmi 31 | 1 par bonne candidate |
+| Top 5 | 5 parmi les 12 qualifiées | 3 par bonne candidate |
+| Classement final | les 5 finalistes, place par place | 10 (Miss France), 5 (1re dauphine), 3 (2e à 4e dauphine) |
 
 Pour changer : tableau `STAGES` en haut de `server.js`.
 

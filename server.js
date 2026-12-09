@@ -21,14 +21,18 @@ const PHOTOS_FILE = path.join(DATA_DIR, 'photos.json');
 const defaultPhotos = fs.existsSync(PHOTOS_FILE) ? JSON.parse(fs.readFileSync(PHOTOS_FILE, 'utf8')) : {};
 const photoCredit = defaultPhotos._credit || null;
 
-// Étapes de la soirée (format 2026 : top 12, puis top 5, puis la gagnante).
+// Étapes de la soirée (format 2026 : top 12, puis top 5, puis le classement final).
+// Une étape « ranked » se vote place par place : picks[0] = Miss France, picks[1] = 1re dauphine, etc.
+// L'id 'winner' est conservé pour garder les votes déjà enregistrés (ancien vote = 1re place).
 const STAGES = [
   { id: 'top12', label: 'Top 12', short: 'Top 12', count: 12, points: 1,
     help: 'Choisis les 12 candidates qui passeront la première sélection.' },
   { id: 'top5', label: 'Top 5', short: 'Top 5', count: 5, points: 3,
     help: 'Parmi les 12, choisis les 5 finalistes.' },
-  { id: 'winner', label: 'Miss France 2027', short: 'Couronne', count: 1, points: 10,
-    help: 'Qui sera couronnée Miss France 2027 ?' },
+  { id: 'winner', label: 'Classement final', short: 'Couronne', count: 5, ranked: true,
+    places: ['Miss France 2027', '1re dauphine', '2e dauphine', '3e dauphine', '4e dauphine'],
+    placePoints: [10, 5, 3, 3, 3],
+    help: 'Classe les 5 finalistes, de Miss France 2027 à la 4e dauphine.' },
 ];
 const STAGE_STATUS = ['upcoming', 'open', 'locked', 'done'];
 
@@ -77,10 +81,29 @@ function eligibleFor(stageId) {
   const idx = stageIndex(stageId);
   for (let i = idx - 1; i >= 0; i--) {
     const prev = state.stages[STAGES[i].id];
-    if (prev.status === 'done' && prev.results.length) return prev.results.slice();
+    if (prev.status === 'done' && prev.results.length) return prev.results.filter(Boolean);
   }
   return candidates.map((c) => c.id);
 }
+
+// Nettoie une liste de choix. Étape classée : tableau de `count` cases (id ou null), sans doublon.
+function normalizePicks(stage, picks) {
+  const eligible = new Set(eligibleFor(stage.id));
+  if (!stage.ranked) {
+    const clean = [...new Set(picks)].filter((c) => eligible.has(c));
+    if (clean.length > stage.count) throw new Error(`Maximum ${stage.count} choix`);
+    return clean;
+  }
+  if (picks.length > stage.count) throw new Error(`Maximum ${stage.count} places`);
+  const seen = new Set();
+  return Array.from({ length: stage.count }, (_, i) => {
+    const c = picks[i];
+    if (!c || !eligible.has(c) || seen.has(c)) return null;
+    seen.add(c);
+    return c;
+  });
+}
+const filled = (arr) => (arr || []).filter(Boolean).length;
 
 function scorePlayer(playerId) {
   const v = state.votes[playerId] || {};
@@ -89,12 +112,18 @@ function scorePlayer(playerId) {
   for (const s of STAGES) {
     const st = state.stages[s.id];
     const picks = v[s.id] || [];
-    if (st.status !== 'done') { detail[s.id] = { picks: picks.length, correct: null, points: 0 }; continue; }
-    const res = new Set(st.results);
-    const correct = picks.filter((p) => res.has(p)).length;
-    const pts = correct * s.points;
+    if (st.status !== 'done') { detail[s.id] = { picks: filled(picks), correct: null, points: 0 }; continue; }
+    let correct = 0, pts = 0;
+    if (s.ranked) {
+      st.results.forEach((r, i) => { if (r && picks[i] === r) { correct++; pts += s.placePoints[i]; } });
+      detail[s.id] = { picks: filled(picks), correct, points: pts, crown: !!st.results[0] && picks[0] === st.results[0] };
+    } else {
+      const res = new Set(st.results);
+      correct = picks.filter((p) => res.has(p)).length;
+      pts = correct * s.points;
+      detail[s.id] = { picks: filled(picks), correct, points: pts };
+    }
     total += pts;
-    detail[s.id] = { picks: picks.length, correct, points: pts };
   }
   return { total, detail };
 }
@@ -105,6 +134,7 @@ function leaderboard() {
     return { id: p.id, pseudo: p.pseudo, total: sc.total, detail: sc.detail, joinedAt: p.joinedAt };
   });
   rows.sort((a, b) => b.total - a.total
+    || (b.detail.winner.crown ? 1 : 0) - (a.detail.winner.crown ? 1 : 0)
     || (b.detail.winner.correct || 0) - (a.detail.winner.correct || 0)
     || (b.detail.top5.correct || 0) - (a.detail.top5.correct || 0)
     || a.pseudo.localeCompare(b.pseudo, 'fr'));
@@ -128,9 +158,11 @@ function popularity() {
     let voters = 0;
     for (const pid of players) {
       const picks = (state.votes[pid] || {})[s.id];
-      if (!picks || !picks.length) continue;
+      // Étape classée : on compte qui chaque joueur voit couronnée (1re place).
+      const counted = s.ranked ? [picks && picks[0]].filter(Boolean) : (picks || []);
+      if (!counted.length) continue;
       voters++;
-      for (const c of picks) counts[c] = (counts[c] || 0) + 1;
+      for (const c of counted) counts[c] = (counts[c] || 0) + 1;
     }
     out[s.id] = { voters, counts };
   }
@@ -256,9 +288,7 @@ const routes = {
     if (!stage) return fail(res, 400, 'Étape inconnue');
     if (state.stages[stageId].status !== 'open') return fail(res, 409, 'Les votes de cette étape sont fermés');
     if (!Array.isArray(picks)) return fail(res, 400, 'Choix invalides');
-    const eligible = new Set(eligibleFor(stageId));
-    const clean = [...new Set(picks)].filter((c) => eligible.has(c));
-    if (clean.length > stage.count) return fail(res, 400, `Maximum ${stage.count} choix`);
+    const clean = normalizePicks(stage, picks);
     state.votes[p.id] = state.votes[p.id] || {};
     state.votes[p.id][stageId] = clean;
     save();
@@ -285,7 +315,7 @@ const routes = {
     if (!isAdmin(req)) return fail(res, 401, 'Admin requis');
     const players = Object.values(state.players).map((p) => ({
       id: p.id, pseudo: p.pseudo, token: p.token,
-      votes: Object.fromEntries(STAGES.map((s) => [s.id, ((state.votes[p.id] || {})[s.id] || []).length])),
+      votes: Object.fromEntries(STAGES.map((s) => [s.id, filled((state.votes[p.id] || {})[s.id])])),
     }));
     send(res, 200, { gameCode: state.gameCode, players,
       stages: STAGES.map((s) => ({ id: s.id, status: state.stages[s.id].status, results: state.stages[s.id].results })) });
@@ -295,7 +325,7 @@ const routes = {
     if (!isAdmin(req)) return fail(res, 401, 'Admin requis');
     const { stageId, status } = await readBody(req);
     if (!state.stages[stageId] || !STAGE_STATUS.includes(status)) return fail(res, 400, 'Paramètres invalides');
-    if (status === 'done' && state.stages[stageId].results.length !== STAGES[stageIndex(stageId)].count)
+    if (status === 'done' && filled(state.stages[stageId].results) !== STAGES[stageIndex(stageId)].count)
       return fail(res, 400, 'Saisis d\'abord tous les résultats de l\'étape');
     state.stages[stageId].status = status;
     touch();
@@ -307,9 +337,7 @@ const routes = {
     const { stageId, results } = await readBody(req);
     const stage = STAGES.find((s) => s.id === stageId);
     if (!stage || !Array.isArray(results)) return fail(res, 400, 'Paramètres invalides');
-    const eligible = new Set(eligibleFor(stageId));
-    const clean = [...new Set(results)].filter((c) => eligible.has(c));
-    if (clean.length > stage.count) return fail(res, 400, `Maximum ${stage.count} qualifiées`);
+    const clean = normalizePicks(stage, results);
     state.stages[stageId].results = clean;
     touch();
     send(res, 200, { ok: true, results: clean });

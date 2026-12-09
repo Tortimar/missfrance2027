@@ -48,8 +48,12 @@ function winsByComite() {
 async function loadState() { S.state = await api('/api/state'); }
 async function loadMe() {
   if (!S.token) { S.me = null; return; }
+  const sent = S.token;
   try { S.me = await api('/api/me'); }
-  catch (e) { if (e.status === 401) { S.token = null; store.set('mf_token', null); S.me = null; } }
+  catch (e) {
+    // N'efface le jeton que s'il n'a pas été remplacé entre-temps (ex. lien de reconnexion)
+    if (e.status === 401 && S.token === sent) { S.token = null; store.set('mf_token', null); S.me = null; }
+  }
 }
 async function loadLeaderboard() { S.leaderboard = await api('/api/leaderboard'); }
 async function loadWinners() { if (!S.winners) S.winners = await api('/api/winners'); }
@@ -134,7 +138,7 @@ function viewLogin() {
     </form>
     <div class="divider">Le jeu</div>
     <div class="card">
-      ${S.state.stages.map((s) => `<p style="margin:6px 0"><b>${esc(s.label)}</b> : ${esc(s.help)} <span class="points-tag">${plural(s.points, 'pt')} par bon choix</span></p>`).join('')}
+      ${S.state.stages.map((s) => `<p style="margin:6px 0"><b>${esc(s.label)}</b> : ${esc(s.help)} <span class="points-tag">${pointsTxt(s)}</span></p>`).join('')}
     </div>
     <div class="footer-links"><a href="#/admin">Espace organisateur</a></div>`;
   startCountdown();
@@ -188,9 +192,19 @@ function candCard(c, opts) {
     </button>`;
 }
 
+const pointsTxt = (s) => (s.ranked ? `${s.placePoints.join(' / ')} pts selon la place` : `${plural(s.points, 'pt')} par bon choix`);
+const PLACE_SHORT = ['Miss', '1re', '2e', '3e', '4e'];
+
+// Choix d'une étape classée : toujours un tableau de `count` cases (id ou null).
+function rankedPicks(stage) {
+  const raw = S.me.votes[stage.id] || [];
+  return Array.from({ length: stage.count }, (_, i) => raw[i] || null);
+}
+
 function viewVote() {
   const sid = currentStageId();
   const stage = S.state.stages.find((s) => s.id === sid);
+  if (stage.ranked) return viewRanked(stage);
   const picks = new Set(S.me.votes[sid] || []);
   const byId = candById();
   const wins = winsByComite();
@@ -237,7 +251,7 @@ function viewVote() {
     <div class="stage-pills" role="tablist">${pills}</div>
     <div class="stage-head">
       <div><div class="status ${stage.status}">${STATUS_TXT[stage.status]}</div><p class="lead">${esc(stage.help)}</p></div>
-      <div class="points-tag">${plural(stage.points, 'pt')} par bon choix</div>
+      <div class="points-tag">${pointsTxt(stage)}</div>
     </div>
     ${banner}
     ${stage.status === 'open' ? `
@@ -256,6 +270,124 @@ function viewVote() {
       if (btn) togglePick(stage, btn.dataset.id);
     });
   }
+}
+
+// ---------- Vue : étape classée (place par place) ----------
+function viewRanked(stage) {
+  const sid = stage.id;
+  const picks = rankedPicks(stage);
+  const byId = candById();
+  const wins = winsByComite();
+  const results = stage.results || [];
+  const done = stage.status === 'done';
+  const open = stage.status === 'open';
+  const pop = S.state.popularity[sid];
+  if (S.rankTarget == null || picks[S.rankTarget]) S.rankTarget = picks.findIndex((p) => !p);
+
+  const pills = S.state.stages.map((s) => `
+    <button class="pill ${s.id === sid ? 'active' : ''}" data-stage="${s.id}"><span class="dot ${s.status}"></span>${esc(s.short)}</button>`).join('');
+
+  let banner = '';
+  if (stage.status === 'upcoming') banner = `<div class="notice">Cette étape ouvrira une fois le top 5 annoncé. Reste connecté·e : la page se met à jour toute seule.</div>`;
+  if (stage.status === 'locked') banner = `<div class="notice gold">Les votes sont fermés. Place au verdict…</div>`;
+  if (done) {
+    const sc = S.me.score.detail[sid];
+    banner = `<div class="notice gold"><b>${sc.correct} / ${stage.count}</b> place${sc.correct > 1 ? 's' : ''} exacte${sc.correct > 1 ? 's' : ''} → <b>+${sc.points} pts</b>${sc.crown ? ' · Tu avais trouvé Miss France 👑' : ''}</div>`;
+  }
+
+  const mini = (c, line) => c ? `
+    <span class="slot-av">${c.photo ? `<img src="${esc(c.photo)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<i>${esc(initials(c.name))}</i></span>
+    <span class="slot-who"><b>${esc(c.name)}</b><small>Miss ${esc(c.region)}</small>${line || ''}</span>` : '';
+
+  const slots = picks.map((id, i) => {
+    const c = byId[id];
+    let state = '', extra = '', line = '';
+    if (done) {
+      const ok = id && id === results[i];
+      state = ok ? 'ok' : 'ko';
+      if (ok) extra = `<span class="slot-pts">+${stage.placePoints[i]}</span>`;
+      else if (results[i]) line = `<em class="slot-real">En vrai : Miss ${esc(byId[results[i]].region)}</em>`;
+    }
+    const target = open && i === S.rankTarget ? 'target' : '';
+    return `
+      <li class="slot ${c ? 'filled' : ''} ${state} ${target}" data-slot="${i}">
+        <span class="slot-place ${i === 0 ? 'crown' : ''}">${i === 0 ? '👑' : esc(PLACE_SHORT[i])}<small>${esc(stage.places[i])}</small></span>
+        ${c ? mini(c, line) : `<span class="slot-empty">${open ? (i === S.rankTarget ? 'Touche une candidate ↓' : 'Toucher pour choisir') : (line || '—')}</span>`}
+        ${open && c ? '<span class="slot-x" aria-label="Retirer">✕</span>' : ''}
+        ${extra}
+      </li>`;
+  }).join('');
+
+  const eligible = stage.eligible.map((id) => byId[id]).filter(Boolean);
+  const cards = eligible.map((c) => {
+    const pos = picks.indexOf(c.id);
+    let cls = pos >= 0 ? 'sel' : '';
+    let mark = pos >= 0 ? PLACE_SHORT[pos] : '';
+    if (done) {
+      const real = results.indexOf(c.id);
+      if (pos >= 0) cls = pos === real ? 'res-ok' : 'res-ko';
+      else cls = '';
+      if (pos < 0 && real >= 0) { cls = 'res-place'; mark = PLACE_SHORT[real]; }
+    }
+    let popHtml = '';
+    if (pop && pop.voters) {
+      const pct = Math.round(((pop.counts[c.id] || 0) / pop.voters) * 100);
+      popHtml = `<div class="pop"><i style="width:${pct}%"></i></div><div class="pop-label">${pct}% la voient Miss France</div>`;
+    }
+    return candCard(c, { cls: `${cls} ranked`, mark, selected: pos >= 0, disabled: !open, wins: wins[c.region], popHtml });
+  }).join('');
+
+  const n = picks.filter(Boolean).length;
+  $app.innerHTML = `
+    <h1>${esc(stage.label)}</h1>
+    <div class="stage-pills" role="tablist">${pills}</div>
+    <div class="stage-head">
+      <div><div class="status ${stage.status}">${STATUS_TXT[stage.status]}</div><p class="lead">${esc(stage.help)}</p></div>
+      <div class="points-tag">${pointsTxt(stage)}</div>
+    </div>
+    ${banner}
+    <ol class="slots" id="slots">${slots}</ol>
+    ${open ? `<p class="legend" style="margin-top:4px">${n} / ${stage.count} places · <span id="saved">${n === stage.count ? 'Complet ✓' : 'Touche une place pour la changer'}</span></p>` : ''}
+    <div class="divider">Les finalistes</div>
+    <div class="grid" id="grid">${cards}</div>
+    <p class="legend">${S.state.photoCredit ? esc(S.state.photoCredit) : ''}</p>`;
+
+  $app.querySelectorAll('.pill').forEach((b) => b.addEventListener('click', () => { S.stageSel = b.dataset.stage; viewVote(); }));
+  if (!open) return;
+  $app.querySelector('#slots').addEventListener('click', (ev) => {
+    const li = ev.target.closest('.slot');
+    if (!li) return;
+    const i = Number(li.dataset.slot);
+    if (picks[i]) { picks[i] = null; saveRanked(stage, picks); }
+    S.rankTarget = i;
+    viewRanked(stage);
+  });
+  $app.querySelector('#grid').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.cand');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const pos = picks.indexOf(id);
+    if (pos >= 0) { picks[pos] = null; S.rankTarget = pos; }
+    else {
+      const t = S.rankTarget != null && S.rankTarget >= 0 && !picks[S.rankTarget] ? S.rankTarget : picks.findIndex((p) => !p);
+      if (t < 0) { toast('Les 5 places sont prises : touche une place pour la libérer'); return; }
+      picks[t] = id;
+      S.rankTarget = null;
+      if (navigator.vibrate) navigator.vibrate(8);
+    }
+    saveRanked(stage, picks);
+    viewRanked(stage);
+    if (picks.every(Boolean)) document.getElementById('slots').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+function saveRanked(stage, picks) {
+  S.me.votes[stage.id] = picks.slice();
+  const body = { stageId: stage.id, picks: picks.slice() };
+  voteQueue = voteQueue.then(async () => {
+    try { await api('/api/vote', { body }); }
+    catch (e) { toast(e.message); await loadMe(); render(); }
+  });
 }
 
 let voteQueue = Promise.resolve();
@@ -445,12 +577,30 @@ async function viewAdmin() {
 
   const stagesHtml = S.state.stages.map((s) => {
     const adm = ov.stages.find((x) => x.id === s.id);
-    const draft = adminDraft[s.id] || new Set(adm.results);
+    const draft = adminDraft[s.id] || (s.ranked
+      ? Array.from({ length: s.count }, (_, i) => adm.results[i] || null)
+      : new Set(adm.results));
     adminDraft[s.id] = draft;
+    const head = `
+        <h3>${esc(s.label)} <span class="status ${s.status}" style="font-size:12px;margin-left:6px">${STATUS_TXT[s.status]}</span></h3>
+        <div class="row">${STAT_BTNS.map(([st, l]) => `<button class="btn small ${st === s.status ? '' : 'ghost'}" data-set="${st}">${l}</button>`).join('')}</div>`;
+    if (s.ranked) {
+      return `
+      <div class="card admin-stage" data-stage="${s.id}">
+        ${head}
+        <p class="legend">Résultats : choisis la candidate de chaque place (<b class="dcount">${draft.filter(Boolean).length}</b>/${s.count}), enregistre, puis publie.</p>
+        <div class="rank-admin">
+          ${s.places.map((pl, i) => `<label><span>${esc(pl)}</span><select data-place="${i}">
+            <option value="">—</option>
+            ${s.eligible.map((id) => `<option value="${id}" ${draft[i] === id ? 'selected' : ''}>${esc(byId[id].region)} · ${esc(byId[id].name)}</option>`).join('')}
+          </select></label>`).join('')}
+        </div>
+        <button class="btn small gold" data-save>Enregistrer les résultats</button>
+      </div>`;
+    }
     return `
       <div class="card admin-stage" data-stage="${s.id}">
-        <h3>${esc(s.label)} <span class="status ${s.status}" style="font-size:12px;margin-left:6px">${STATUS_TXT[s.status]}</span></h3>
-        <div class="row">${STAT_BTNS.map(([st, l]) => `<button class="btn small ${st === s.status ? '' : 'ghost'}" data-set="${st}">${l}</button>`).join('')}</div>
+        ${head}
         <p class="legend">Résultats : coche les ${s.count} qualifiée${s.count > 1 ? 's' : ''} (<b class="dcount">${draft.size}</b>/${s.count}), enregistre, puis publie.</p>
         <div class="chk-list">
           ${s.eligible.map((id) => `<label class="${draft.has(id) ? 'on' : ''}"><input type="checkbox" value="${id}" ${draft.has(id) ? 'checked' : ''}>${esc(byId[id].region)}</label>`).join('')}
@@ -491,7 +641,8 @@ async function viewAdmin() {
     const stage = S.state.stages.find((s) => s.id === sid);
     box.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', async () => {
       try {
-        if (b.dataset.set === 'done' && adminDraft[sid].size === stage.count) await api('/api/admin/results', { body: { stageId: sid, results: [...adminDraft[sid]] } });
+        const list = [...adminDraft[sid]];
+        if (b.dataset.set === 'done' && list.filter(Boolean).length === stage.count) await api('/api/admin/results', { body: { stageId: sid, results: list } });
         await api('/api/admin/stage', { body: { stageId: sid, status: b.dataset.set } });
         toast('Étape mise à jour');
         viewAdmin();
@@ -506,6 +657,15 @@ async function viewAdmin() {
       } else d.delete(cb.value);
       cb.parentElement.classList.toggle('on', cb.checked);
       box.querySelector('.dcount').textContent = d.size;
+    }));
+    box.querySelectorAll('select[data-place]').forEach((sel) => sel.addEventListener('change', () => {
+      const d = adminDraft[sid];
+      const i = Number(sel.dataset.place);
+      const v = sel.value || null;
+      // Une candidate ne peut occuper qu'une place : on libère l'ancienne
+      if (v) d.forEach((x, j) => { if (x === v && j !== i) { d[j] = null; box.querySelector(`select[data-place="${j}"]`).value = ''; } });
+      d[i] = v;
+      box.querySelector('.dcount').textContent = d.filter(Boolean).length;
     }));
     box.querySelector('[data-save]').addEventListener('click', async () => {
       try { await api('/api/admin/results', { body: { stageId: sid, results: [...adminDraft[sid]] } }); toast('Résultats enregistrés'); viewAdmin(); }

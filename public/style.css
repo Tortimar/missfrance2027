@@ -225,6 +225,41 @@ h2 { font-size: 22px; margin: 28px 0 12px; }
 .pop i { display: block; height: 100%; background: var(--navy-3); }
 .pop-label { font-size: 11px; color: var(--muted); margin-top: 3px; }
 
+/* ---------- Classement final (place par place) ---------- */
+.slots { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.slot { min-width: 0; }
+.slot {
+  display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 12px;
+  background: #fff; border: 1.5px dashed #d9cfb5; border-radius: 14px; cursor: pointer; position: relative;
+  -webkit-tap-highlight-color: transparent;
+}
+.slot.filled { border-style: solid; border-color: var(--line); }
+.slot:first-child { background: linear-gradient(135deg, #fffaf0, #fff3d6); border-color: var(--gold); }
+.slot.target { border: 2px solid var(--gold); box-shadow: 0 0 0 4px rgba(201,161,74,.2); }
+.slot.ok { border: 2px solid var(--ok); }
+.slot.ko { border: 2px solid var(--ko); background: #fff6f7; }
+.slot-place { width: 70px; flex: none; font-family: var(--serif); font-weight: 800; font-size: 20px; color: var(--navy); line-height: 1; }
+.slot-place.crown { font-size: 24px; }
+.slot-place small { display: block; font-family: var(--sans); font-size: 10px; font-weight: 600; color: var(--muted); margin-top: 4px; letter-spacing: .02em; }
+.slot-av {
+  position: relative; width: 44px; height: 44px; flex: none; border-radius: 50%; overflow: hidden;
+  background: linear-gradient(160deg, var(--navy), var(--navy-3)); border: 2px solid var(--gold); display: grid; place-items: center;
+}
+.slot-av i { font-style: normal; font-family: var(--serif); font-weight: 700; color: var(--gold-2); font-size: 15px; }
+.slot-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 15%; }
+.slot-who { flex: 1; min-width: 0; }
+.slot-who b { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--navy); }
+.slot-who small { color: var(--muted); font-size: 12px; }
+.slot-empty { flex: 1; color: var(--muted); font-size: 13px; font-style: italic; }
+.slot.target .slot-empty { color: var(--gold); font-weight: 700; font-style: normal; }
+.slot-x { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: #f1ecdf; color: var(--navy); font-size: 13px; font-weight: 700; }
+.slot-pts { flex: none; font-weight: 800; color: var(--ok); }
+.slot-real { display: block; font-style: normal; font-size: 11px; color: var(--ko); font-weight: 700; margin-top: 2px; }
+.slot-place { width: 64px; }
+.slot-place small { white-space: normal; }
+.cand.ranked .check { font-size: 11px; width: 34px; height: 34px; }
+.cand.res-place .check { background: var(--gold-grad); color: var(--navy); border-color: #fff; }
+
 /* ---------- Leaderboard ---------- */
 .podium { display: grid; grid-template-columns: 1fr 1.15fr 1fr; align-items: end; gap: 8px; margin: 18px 0 8px; }
 .podium .p { text-align: center; }
@@ -290,6 +325,9 @@ h2 { font-size: 22px; margin: 28px 0 12px; }
 .chk-list label { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1.5px solid var(--line); border-radius: 10px; font-size: 13px; cursor: pointer; background: #fff; }
 .chk-list label.on { border-color: var(--gold); background: #fffbea; font-weight: 700; }
 .chk-list input { accent-color: var(--navy); width: 18px; height: 18px; }
+.rank-admin { display: grid; gap: 8px; margin: 10px 0; }
+.rank-admin label { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--navy); }
+.rank-admin select { width: 100%; padding: 9px 10px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; font: inherit; font-weight: 500; min-width: 0; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tbl th, .tbl td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
 .tbl th { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
