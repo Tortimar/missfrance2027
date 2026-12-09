@@ -10,7 +10,10 @@ const crypto = require('crypto');
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = path.join(ROOT, 'data');
-const STATE_FILE = path.join(DATA_DIR, 'state.json');
+// STATE_DIR : dossier de sauvegarde, à pointer vers un disque persistant en production (ex. /var/data sur Render).
+const STATE_DIR = process.env.STATE_DIR || DATA_DIR;
+fs.mkdirSync(STATE_DIR, { recursive: true });
+const STATE_FILE = path.join(STATE_DIR, 'state.json');
 const PORT = Number(process.env.PORT) || 3000;
 
 const candidates = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'candidates.json'), 'utf8'));
@@ -54,7 +57,7 @@ if (fs.existsSync(STATE_FILE)) {
   }
 }
 state.gameCode = process.env.GAME_CODE || state.gameCode || 'COURONNE';
-state.adminPassword = process.env.ADMIN_PASSWORD || state.adminPassword || crypto.randomBytes(4).toString('hex');
+state.adminPassword = (process.env.ADMIN_PASSWORD || '').trim() || state.adminPassword || crypto.randomBytes(4).toString('hex');
 
 let saveTimer = null;
 function save() {
@@ -305,7 +308,7 @@ const routes = {
   // ----- Admin -----
   'POST /api/admin/login': async (req, res) => {
     const { password } = await readBody(req);
-    if (password !== state.adminPassword) return fail(res, 403, 'Mot de passe incorrect');
+    if (String(password || '').trim() !== state.adminPassword) return fail(res, 403, 'Mot de passe incorrect');
     const t = crypto.randomBytes(18).toString('base64url');
     adminTokens.add(t);
     send(res, 200, { token: t });
@@ -380,7 +383,11 @@ saveNow();
 server.listen(PORT, () => {
   console.log(`\n  👑 Pronos Miss France 2027 sur http://localhost:${PORT}`);
   console.log(`     Code de partie : ${state.gameCode}`);
-  console.log(`     Mot de passe admin : ${state.adminPassword}  (page /admin)\n`);
+  console.log(`     Mot de passe admin : ${state.adminPassword}  (page /admin)`);
+  console.log(`     Sauvegarde : ${STATE_FILE}\n`);
+  if (!process.env.ADMIN_PASSWORD) {
+    console.log('  ⚠️  ADMIN_PASSWORD non défini : le mot de passe ci-dessus change si state.json est perdu (redémarrage sur un disque non persistant).\n');
+  }
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveNow(); process.exit(0); });

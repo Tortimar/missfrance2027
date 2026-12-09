@@ -20,9 +20,20 @@ Variables d'environnement facultatives :
 | `PORT` | Port HTTP | `3000` |
 | `GAME_CODE` | Code à donner aux joueurs | `COURONNE` |
 | `ADMIN_PASSWORD` | Mot de passe de la page `/#/admin` | généré au 1er lancement |
+| `STATE_DIR` | Dossier où est sauvegardé `state.json` | `data/` |
 
-Pas de base de données : tout est en mémoire et sauvegardé dans `data/state.json`
+Pas de base de données : tout est en mémoire et sauvegardé dans `state.json`
 (supprimer ce fichier remet la partie à zéro).
+
+### Hébergement sur Render
+
+Le disque d'un service Render est effacé à chaque redémarrage ou déploiement (et l'offre
+gratuite se met en veille après ~15 min sans visite). Sans précaution, joueurs et votes
+sont perdus et le mot de passe admin généré change.
+
+1. **Environment** : définir `ADMIN_PASSWORD` (et `GAME_CODE`) pour un mot de passe fixe.
+2. **Disks** (offre payante) : ajouter un disque monté sur `/var/data`, et définir `STATE_DIR=/var/data`.
+   Sans disque persistant, éviter tout redéploiement pendant la soirée et garder le service éveillé.
 
 ## Pages
 
